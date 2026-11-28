@@ -46,9 +46,13 @@ async function fixture({name='Rice',unit='g',qty=500,pack=1000,unknown=false,spa
  await page.goto('https://basketboss.co.uk/app',{waitUntil:'domcontentloaded'});
  await page.locator('#bbPrimaryNavigation [data-bb-nav-item="kitchen"]').click();
  await page.waitForFunction(()=>window.BBPantryEditor?.isCurrent?.());
- const key=await page.evaluate(async({name,unit,qty,pack,unknown,spares})=>{
+ await page.evaluate(async({name,unit,qty,unknown})=>{
   const added=unknown?{ok:!!BBPantryEditor.select(name,'cupboard',{unit})}:BBPantryEditor.add({name,loc:'cupboard',qty,unit});
   if(!added?.ok)throw Error(added?.message||'seed');await BBPantryEditor.flush();
+ },{name,unit,qty,unknown});
+ // A durable save can run the existing canonical-alias refresh and rebuild the editor.
+ await page.waitForFunction(()=>window.BBPantryEditor?.isCurrent?.());
+ const key=await page.evaluate(async({name,unit,pack,unknown,spares})=>{
   let row=BBPantryEditor.list().find(row=>BBHomeHost.id(row.name,'')===BBHomeHost.id(name,''));
   if(!unknown&&pack){
    let patch={packQuantity:pack,packUnit:unit};

@@ -36,8 +36,12 @@ async function fixture(width=390,{qty=500,unit='g',buffer=0,pack=1000,unknown=fa
  await page.goto('https://basketboss.co.uk/app',{waitUntil:'domcontentloaded'});
  await page.locator('#bbPrimaryNavigation [data-bb-nav-item="kitchen"]').click();
  await page.waitForFunction(()=>window.BBPantryEditor?.isCurrent?.());
- const key=await page.evaluate(async({qty,unit,buffer,pack,unknown})=>{
+ await page.evaluate(async({qty,unit,unknown})=>{
   const added=unknown?{ok:!!BBPantryEditor.select('Rice','cupboard',{unit})}:BBPantryEditor.add({name:'Rice',loc:'cupboard',qty,unit});if(!added?.ok)throw Error(added?.message||'seed');await BBPantryEditor.flush();
+ },{qty,unit,unknown});
+ // A durable save can run the existing canonical-alias refresh and rebuild the editor.
+ await page.waitForFunction(()=>window.BBPantryEditor?.isCurrent?.());
+ const key=await page.evaluate(async({unit,buffer,pack,unknown})=>{
   const row=BBPantryEditor.list().find(row=>BBHomeHost.id(row.name,'')===BBHomeHost.id('Rice',''));
   if(!unknown){const changed=BBPantryEditor.update(row.key,{packQuantity:pack,packUnit:'g',extraBuffer:buffer===0?0:BBPantryPolicy.normalize(row.name,buffer,unit).quantity/BBPantryPolicy.normalize(row.name,1,row.unit).quantity});if(!changed?.ok)throw Error(changed?.message||'capacity');await BBPantryEditor.flush();}return row.key;
  },{qty,unit,buffer,pack,unknown});
