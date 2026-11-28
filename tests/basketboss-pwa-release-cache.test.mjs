@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 const root=new URL('../',import.meta.url),worker=await fs.readFile(new URL('service-worker.js',root),'utf8');
+const precache=await fs.readFile(new URL('pwa700/precache.js',root),'utf8');
 const origin='https://basketboss.co.uk',scope=origin+'/';
 function harness(){
  const handlers={},stored=new Map(),fetched=[],writes=[];let offline=false,privateResponse=false;
@@ -22,7 +23,11 @@ function harness(){
   return result?.clone();
  }};
  const self={registration:{scope},location:{origin},clients:{claim:async()=>{}},skipWaiting:async()=>{},addEventListener:(name,fn)=>{handlers[name]=fn;}};
- vm.runInNewContext(worker,{self,caches,fetch,URL,Request,Response},{filename:'service-worker.js'});
+ const context=vm.createContext({self,caches,fetch,URL,Request,Response,importScripts(address){
+  assert.equal(new URL(address).origin,origin);assert.equal(new URL(address).pathname,'/pwa700/precache.js');
+  vm.runInContext(precache,context,{filename:'pwa700/precache.js'});
+ }});
+ vm.runInContext(worker,context,{filename:'service-worker.js'});
  return {stored,fetched,writes,offline(){offline=true;},private(){privateResponse=true;},async install(){let pending;handlers.install({waitUntil:value=>{pending=value;}});await pending;},request(path,{navigate=false,authorization=false,method='GET'}={}){
   const pending=[];let response;
   const request={url:new URL(path,scope).href,method,mode:navigate?'navigate':'cors',headers:new Headers(authorization?{Authorization:'Bearer synthetic-test-only'}:{})};
@@ -34,10 +39,13 @@ function harness(){
 test('PWA installation precaches current app modules and production pretty entries without protected data',async()=>{
  const h=harness();await h.install();const urls=[...h.stored.keys()];
  assert.ok(urls.includes(scope+'app'));assert.ok(urls.includes(scope+'welcome'));assert.ok(urls.includes(scope+'app.html'));
- for(const page of ['index.html','app.html']){
+ // The public app aliases are routed to this generated catalogue document.
+ // Its exact hashed URLs, including same-origin absolute paths, own the cache.
+ h.offline();
+ for(const page of ['pwa700/app.html']){
   const html=await fs.readFile(new URL(page,root),'utf8');
   const assets=[...html.matchAll(/(?:src|href)=["']([^"'<>]+\.(?:js|css|mjs)(?:\?[^"'<>]*)?)["']/g)].map(match=>match[1]);
-  for(const asset of assets){if(/^(?:[a-z]+:|\/\/|\/)/i.test(asset))continue;assert.ok(urls.includes(new URL(asset,scope).href),page+': '+asset);}
+  for(const asset of assets){const address=new URL(asset,scope);if(address.origin!==origin)continue;assert.ok(urls.includes(address.href),page+': '+asset);assert.equal(await (await h.request(address.pathname+address.search).complete()).text(),'PUBLIC ASSET',asset+' is available offline');}
  }
  for(const address of urls){
   const path=new URL(address).pathname;
