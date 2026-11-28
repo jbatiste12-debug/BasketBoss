@@ -9,6 +9,7 @@ function fixture({opted=true,ready=true}={}){
   constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.id='';this.open=false;this.parentNode=null;this.textContent='';}
   append(...nodes){for(const node of nodes){if(node.parentNode)node.parentNode.children=node.parentNode.children.filter(child=>child!==node);node.parentNode=this;this.children.push(node);}}
   setAttribute(name,value){this.attributes[name]=String(value);}
+  querySelector(){return null;}
  }
  const app=new Node(),card=new Node('section'),actions=new Node(),filters=new Node(),mode=new Node(),working=new Node('button'),add=new Node('button'),next=new Node('button'),info=new Node('details'),tabs=new Node();
  app.id='app';card.id='bbpolAutofillCard';filters.className='bbpc-filter-row';actions.className='bbnext-plan-actions';mode.className='bb-pantry-first-controls';add.className='bbnext-plan-secondary';working.id='bb172FillSixDinners';

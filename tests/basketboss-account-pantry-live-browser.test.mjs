@@ -34,14 +34,52 @@ const bridge=`window.__accountPantryQA={
 };`;
 
 function mockServer({shared=false}={}){
- const household={kind:'household',id:'release-audit-household'},assignments=new Map([A,B,C].map(actor=>[actor,shared&&[A,B].includes(actor)?household:{kind:'user',id:actor}])),scopeFor=actor=>assignments.get(actor);
+ const household={kind:'household',id:'33333333-3333-4333-8333-333333333333'},assignments=new Map([A,B,C].map(actor=>[actor,shared&&[A,B].includes(actor)?household:{kind:'user',id:actor}])),scopeFor=actor=>assignments.get(actor);
  const records=new Map(),offline=new Set(),posts=[],reads=[],householdStatus=new Map();
  const scopeKey=scope=>scope.kind+':'+scope.id;
  for(const actor of [A,B,C]){const scope=scopeFor(actor),key=scopeKey(scope);if(!records.has(key))records.set(key,{scope,revision:3,stock:actor===C?{'egg|each':2}:clone(INITIAL)});}
  const record=actor=>records.get(scopeKey(scopeFor(actor)));
- const projection=actor=>{const row=record(actor);return {ok:true,scope:clone(row.scope),initialized:row.initialized!==false,inventoryRevision:row.revision,stock:clone(row.stock),pantryReview:{required:false},inventory:[],essentials:[],receipts:[],priceObservations:[]};};
+ const projection=actor=>{const row=record(actor);return {ok:true,scope:clone(row.scope),initialized:row.initialized!==false,inventoryRevision:row.revision,stock:clone(row.stock),pantryReview:{required:false},
+  inventory:shared&&[A,B].includes(actor)?Object.entries(row.stock).map(([stockKey,quantity])=>{const at=stockKey.lastIndexOf('|');return {stockKey,canonicalKey:stockKey.slice(0,at),unit:stockKey.slice(at+1),quantity,location:row.locations?.[stockKey]||'fridge',revision:row.revision};}):[],essentials:[],receipts:[],priceObservations:[]};};
+ // The linked scenario exercises the current host and ordered engine. Only
+ // their pantry wire contract is mocked; UI saving and projection stay real.
+ const operations=new Map(),targets=new Map();let clock=0;
+ if(shared)for(const actor of [A,B])householdStatus.set(actor,{configured:true,premium:true,role:actor===A?'owner':'partner',household_id:household.id,invite_status:'accepted',invite:null});
+ const snapshot=(actor,operation)=>({ok:true,protocol:2,household_id:household.id,clock,pruneFloor:0,
+  ...(operation?{operation:{id:operation.id,order:operation.order,status:operation.status}}:{}),
+  state:{entries:[],stock:clone(record(actor).stock),locations:clone(record(actor).locations||Object.fromEntries(Object.keys(record(actor).stock).map(key=>[key,'fridge']))),inventoryRevision:record(actor).revision,initialized:true,inventory:projection(actor)}});
+ function ordered(actor,url,body){
+  assert.ok(shared&&[A,B].includes(actor),'only the connected fixture actors use the shared protocol');
+  if(!body){
+   const mode=url.searchParams.get('mode');
+   if(mode==='auto_sync'){reads.push({actor,at:Date.now(),revision:record(actor).revision,scope:clone(scopeFor(actor))});return snapshot(actor);}
+   if(['entries','pantry_packs'].includes(mode))return {household_id:household.id,entries:[]};
+   if(mode==='shopping')return {ok:true,configured:true,migration_ready:true,household_id:household.id,role:actor===A?'owner':'partner',items:[]};
+   return householdStatus.get(actor);
+  }
+  assert.equal(body.expectedHouseholdId,household.id);assert.ok(['sync_reserve','sync_apply'].includes(body.action));
+  let operation=operations.get(body.operationId);
+  if(body.action==='sync_reserve'){
+   const intent={actor,baseClock:body.baseClock,target:body.target,value:body.value};
+   assert.equal(body.target.kind,'pantry','this fixture supports no inferred dinner or setting uploads');
+   if(operation)assert.deepEqual(operation.intent,intent,'a retry preserves its original deliberate edit');
+   else{operation={id:body.operationId,order:++clock,status:'reserved',intent:clone(intent)};operations.set(operation.id,operation);targets.set(body.target.key,operation.order);}
+  }else{
+   assert.ok(operation);assert.equal(operation.intent.actor,actor);assert.equal(body.order,operation.order);
+   if(operation.status==='reserved'){
+    const {target,value}=operation.intent,row=record(actor);
+    if(targets.get(target.key)>operation.order)operation.status='superseded';
+    else{
+     row.locations??=Object.fromEntries(Object.keys(row.stock).map(key=>[key,'fridge']));
+     if(value.quantity===0){delete row.stock[target.key];delete row.locations[target.key];}else{row.stock[target.key]=value.quantity;row.locations[target.key]=value.location;}
+     row.revision++;row.initialized=true;operation.status='applied';posts.push({actor,scope:clone(row.scope),body:clone(body),committed:true});
+    }
+   }
+  }
+  return snapshot(actor,operation);
+ }
  function setScope(actor,scope,{initialized=false,revision=0,stock={}}={}){const key=scopeKey(scope);if(!records.has(key))records.set(key,{scope:clone(scope),initialized,revision,stock:clone(stock)});assignments.set(actor,clone(scope));}
- return {offline,posts,reads,record,projection,scopeFor,householdStatus,setScope};
+ return {offline,posts,reads,record,projection,scopeFor,householdStatus,setScope,shared,ordered};
 }
 function requestActor(request){
  try{return JSON.parse(Buffer.from(request.headers().authorization?.replace(/^Bearer\s+/i,'').split('.')[1]||'','base64url').toString()).sub;}catch{return null;}
@@ -60,12 +98,16 @@ async function fixture(server,actor=A,{plannedDay='Monday'}={}){
   if(url.pathname.startsWith('/api/')){
    let data={ok:true};
    if(url.pathname==='/api/subscription/status')data={authenticated:true,tier:'owner',premium:true,premiumAccess:true,mode:'live',subscription:null};
-   else if(url.pathname==='/api/household')data=server.householdStatus.get(actor)||{configured:false,premium:true,items:[]};
+   else if(url.pathname==='/api/household'){
+    if(server.shared&&[A,B].includes(actor)){assert.equal(requestActor(request),actor);data=server.ordered(actor,url,request.method()==='POST'?request.postDataJSON():null);}
+    else data=server.householdStatus.get(actor)||{configured:false,premium:true,items:[]};
+   }
    else if(url.pathname==='/api/receipt-inventory'){
     const who=requestActor(request);assert.equal(who,actor,'the real adapter authenticates every request as this isolated browser account');
     if(server.offline.has(who))return route.abort('internetdisconnected');
     if(url.searchParams.get('mode')==='status')data={ok:true,configured:true,available:true,premium:true};
     else if(request.method()==='POST'){
+     assert.ok(!server.shared||![A,B].includes(who),'current linked clients never replay whole-stock snapshots');
      const body=request.postDataJSON(),row=server.record(who);server.posts.push({actor:who,scope:clone(row.scope),body:clone(body),committed:false});
      const post=server.posts.at(-1);
      if(body.action!=='confirm_pantry'||body.expectedRevision!==row.revision||JSON.stringify(body.expectedScope)!==JSON.stringify(row.scope))return route.fulfill({status:409,contentType:'application/json',body:'{"error":"inventory_revision_conflict"}'});
@@ -213,8 +255,16 @@ test('linked household accounts automatically share exact edits and preserve an 
   await waitStock(b.page,{'pork sausages|each':7,'semi-skimmed milk|ml':300});await waitStock(a.page,{'pork sausages|each':7,'semi-skimmed milk|ml':300});
   assert.deepEqual(server.record(A).stock,{'pork sausages|each':7,'semi-skimmed milk|ml':300});assert.equal(server.record(A),server.record(B));
   await waitStock(unrelated.page,{'egg|each':2});assert.deepEqual(server.record(C).stock,{'egg|each':2});assert.equal(server.posts.filter(row=>row.actor===C).length,0);
-  assert.equal(server.posts.filter(row=>[A,B].includes(row.actor)&&row.committed).length,2,'each absolute edit is saved once, without doubled shared stock');
+  const applied=server.posts.filter(row=>[A,B].includes(row.actor)&&row.committed);
+  assert.equal(applied.length,6,'three removals, one addition, then two per-item changes are each saved once');
+  assert.equal(new Set(applied.map(row=>row.body.operationId)).size,6,'no operation retry commits a duplicate stock change');
   for(const h of contexts){await noPantrySourcePrompt(h.page);assert.deepEqual(h.errors,[]);}
+ }catch(error){
+  if(process.env.BB_ACCOUNT_LINKED_TRACE==='1'){
+   console.error('LINKED TRACE SERVER',JSON.stringify({stock:server.record(A).stock,posts:server.posts}));
+   for(const h of contexts)console.error('LINKED TRACE DEVICE',h.actor,JSON.stringify(await h.page.evaluate(()=>({stock:window.__accountPantryQA.stock(),owner:window.__accountPantryQA.owner(),legacyOutbox:window.__accountPantryQA.outbox(),auto:[...Object.keys(localStorage)].filter(key=>key.startsWith('bb_partner_auto_v2_')).map(key=>JSON.parse(localStorage.getItem(key))),pending:window.BBPantryLive?.hasPending?.(),account:window.BBReceiptHost?.getAccountPantryStatus?.()}))));
+  }
+  throw error;
  }finally{for(const h of contexts)await h.context.close();}
 });
 

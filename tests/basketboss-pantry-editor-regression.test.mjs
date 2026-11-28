@@ -138,6 +138,9 @@ test('a household revision conflict retains the entered balance without overwrit
  const remote=manualFixture.server();remote.scope={kind:'household',id:'shared-editor-household'};
  const h=await manualFixture.fixture({remote});remote.stock={'rice|g':900};remote.revision++;remote.available=true;
  await saveRice(h);
+ // Explicit flush now resolves after the durable local save. Await the
+ // original background transport separately before checking its conflict.
+ await h.host.retryPurchasedPantry();
  assert.deepEqual(copy(h.stock()),{'rice|g':250});assert.deepEqual(copy(remote.stock),{'rice|g':900});assert.equal(h.outbox().remoteConflict,true);
- assert.deepEqual(copy(h.outbox().stock),{'rice|g':250});assert.match(h.status(),/Account & cloud sync/);
+ assert.deepEqual(copy(h.outbox().stock),{'rice|g':250});assert.match(h.status(),/Pantry saved/);assert.equal(h.host.getAccountPantryStatus().status,'conflict');
 });
