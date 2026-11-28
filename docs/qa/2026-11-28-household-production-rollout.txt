@@ -1,0 +1,232 @@
+BasketBoss saved-entry and household-sync rollout — 28 November 2026
+
+Production source
+Web PR157 merged as325d7e7a78f4a6f9f7147f0e260d2e9a9ae79bb2.
+Reviewed web head766ff6d45acd32b369e20c2a9296964b52cf5b06.
+Native runtime8ec8760669b017251a9fb09141275a4527cf72df.
+Immutable phone-test launchers17408fd0216cd286bfa222bca7280dbea9018af8.
+Later commits change tests only; runtime and generated asset bytes remain frozen.
+PWA cache91d7d57b2a2f857a48e77f35bc09d96d77f4c32efabfe1cbafdf110d05ae01fa.
+Public manifest SHA2560f0a60b8a8b8b85233ffb71b4d7ea81a4be34647b745a342f8b4f36856f8b369.
+
+Root causes and fixes are detailed in2026-11-28-persistence-regressions.txt:
+explicit save feedback preceded the guarded local commit; network retry blocked
+local completion; older shared snapshots could replace dirty saved local values;
+acknowledgments could disappear before projection; monotonic read/day protection
+and explicit post-commit dinner-swap capture were missing at specific boundaries.
+The fixes retain existing transactions, arithmetic and authorization handlers.
+Unknown restored/private snapshots never become inferred uploads. A saved value
+with no acknowledgment remains local until its ownership is established safely.
+
+Final verification
+-495 focused combined native checks,0skips;177 focused web checks,0skips.
+-5 real Chromium two-device/restart cases on both reviewed runtime trees.
+-48 additional web pantry/editor browser cases,0skips, including duplicate Done,
+ exact amounts, physical stock and stale-dialog overwrite rejection.
+-5 targeted native editor browser cases,0skips.
+-Current linked-household browser case passes with the current ordered engine
+ and receipt host, including a focused Buying draft, foreground polling, exact
+ peer changes and isolation from a third account. No legacy runtime substitution.
+-33 isolated PostgreSQL checks exercise the actual SQL and locking behavior.
+-11 corrected cache/DOM fixture checks pass in both trees.30 additional API/editor
+ unit checks pass; their optional PostgreSQL case was not run locally (the separate
+ real PostgreSQL verification above remains the backend evidence).
+-Portable Android1.0.12/code12 and iOS700 bundles validate1182 assets,
+ 200public/500protected recipes. Xcode signing, a signed owner-key AAB and physical
+ iPhone/Galaxy A13 acceptance are not claimed by these Linux checks.
+Counts overlap and must not be summed.
+
+CI limits
+Full CI ondb3e1b4 had5036passes/51failures and was not green. Outdated imports,
+ protocol mocks, local-first network expectations, alias-redraw editor fixtures
+ and cache/DOM doubles were corrected and rerun. The original ingredient-alias
+ normalization redraws the editor after a durable save: a detached editor is
+ correctly rejected, so fixtures now wait for the current editor before reuse.
+No runtime guard was weakened to satisfy a test.
+Two remaining visual failures independently reproduce on main863eb99: day-plan
+ price/caption overlap and a retired navigation ring flash. Their source assets
+ are unchanged by this release. My Week320 passes locally on both main/current.
+
+Safety
+Auth/session handlers and configuration, onboarding restoration, account-deletion
+ locks, StoreKit/Google Play/Paddle entitlement logic, receipt accounting and all
+ price/budget/serving/quantity formulas remain unchanged. The separately approved
+ service-only household protocol is the backend change. No database tables,
+ columns, constraints or RLS policies are added or altered. No customer pantry,
+ dinner or receipt record was manually edited or recovered for this rollout.
+
+Live verification completed28 November2026,18:47–18:48UTC
+-All three Cloudflare Pages projects report successful325d7e7 deployments.
+ Canonical basketboss-site production/main is325d7e7, deployment
+ 308da47f-332c-4969-b630-8eb6d6412130, stage deploy/status success.
+-Public deployment job141080103918 passes:33 generated files, routed application,
+ 30root assets, exact layout/stock-control bytes and anonymous Premium denial.
+ Catalogue inspection job141080110198 passes, with live household gates enabled,
+ browser/native household401 boundaries, native-origin protection, receipt route,
+ unchanged billing/deletion readiness and the expected production commit.
+ The first verification attempts ran before propagation; successful reruns prove
+ the current deployed bytes rather than treating those early stale reads as ready.
+-Applied reviewed household_deliberate_auto_sync_v2 service-function migration.
+ Both dedicated functions exist with empty search_path, no anon/authenticated
+ EXECUTE and service_role EXECUTE. The existing generic patch retains its guards
+ plus the reserved namespace/advisory lock. A null-actor/null-household get probe
+ returns household_sync_forbidden before any household row is touched.
+-Before/after public-column fingerprint80996565892683ecb41006cd391ca43c and
+ constraint fingerprintd0af2facd52f6aa6ee6aaecf71a76106 match exactly. All five
+ inspected receipt/deletion function bodies retain their original fingerprints;
+ bb_account_deletion_ready() remains ready:true. PostgREST schema reload issued.
+-Direct REST RPC discovery from this workspace is blocked by its network proxy;
+ no direct authenticated production two-phone acceptance is claimed. The new
+ native client must be installed on both household phones for that acceptance.
+ No existing customer records were used as test writes.
+-Post-deployment security advisors match the pre-existing baseline:8 informational
+ RLS-without-browser-policy findings on service-only tables and the existing
+ leaked-password-protection warning. No auth configuration or RLS changes made.
+ Existing advisory references:
+ https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy
+ https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection
+
+Every file changed by web PR157
+- app.html
+- bb-household-auto-sync.js
+- bb-household-sharing.js
+- bb-pantry-inline.js
+- bb-plan-swap-host.js
+- bb-receipt-host.js
+- bb-receipt-inventory.js
+- bb-server-lib/bb-household-auto-sync.js
+- docs/qa/2026-11-28-household-auto-sync-deployment.txt
+- docs/qa/2026-11-28-household-auto-sync-safety.txt
+- docs/qa/2026-11-28-household-auto-sync-verification.txt
+- docs/qa/2026-11-28-persistence-regressions.txt
+- functions/api/household/index.js
+- functions/api/receipt-inventory.js
+- index.html
+- pwa700/app.html
+- pwa700/bb-plan-swap-host.js
+- pwa700/manifest.json
+- pwa700/precache.js
+- pwa700/shopping-inventory.js
+- release-assets/export-pantry-recovery.js
+- scripts/build-native-web.mjs
+- scripts/verify-household-auto-sync-postgres.mjs
+- shopping-inventory.js
+- sql/basketboss_household_auto_sync_v2_20261128.sql
+- tests/basketboss-account-deletion-household-barriers.test.mjs
+- tests/basketboss-account-pantry-live-browser.test.mjs
+- tests/basketboss-add-food-presentation-browser.test.mjs
+- tests/basketboss-autofill-variety-rotation.test.mjs
+- tests/basketboss-dietary-autofill.test.mjs
+- tests/basketboss-essential-save-feedback.test.mjs
+- tests/basketboss-household-auto-sync-app-hooks.test.mjs
+- tests/basketboss-household-auto-sync-apply-races.test.mjs
+- tests/basketboss-household-auto-sync-backend.test.mjs
+- tests/basketboss-household-auto-sync-browser.test.mjs
+- tests/basketboss-household-auto-sync-engine.test.mjs
+- tests/basketboss-household-auto-sync-integration.test.mjs
+- tests/basketboss-household-auto-sync-safety-api.test.mjs
+- tests/basketboss-household-auto-sync-v2-browser.test.mjs
+- tests/basketboss-household-client-lifecycle.test.mjs
+- tests/basketboss-household-email.test.mjs
+- tests/basketboss-household-pantry-events.test.mjs
+- tests/basketboss-household-production.test.mjs
+- tests/basketboss-household-request-deadline.test.mjs
+- tests/basketboss-ingredient-preferences.test.mjs
+- tests/basketboss-manual-pantry-sync.test.mjs
+- tests/basketboss-onboarding-milestones.test.mjs
+- tests/basketboss-onboarding-v2.test.mjs
+- tests/basketboss-pantry-autofill-app.test.mjs
+- tests/basketboss-pantry-durable-actions.test.mjs
+- tests/basketboss-pantry-editor-regression.test.mjs
+- tests/basketboss-pantry-pack-sync-api.test.mjs
+- tests/basketboss-pantry-policy-ui.test.mjs
+- tests/basketboss-pantry-quantity-display-browser.test.mjs
+- tests/basketboss-pantry-reconcile.test.mjs
+- tests/basketboss-pantry-recovery-export.test.mjs
+- tests/basketboss-pantry-selection.test.mjs
+- tests/basketboss-pantry-simple-input-browser.test.mjs
+- tests/basketboss-pantry-stock-levels-browser.test.mjs
+- tests/basketboss-pantry-stock-levels.test.mjs
+- tests/basketboss-partner-sharing-access.test.mjs
+- tests/basketboss-plan-compact.test.mjs
+- tests/basketboss-plan-move-host.test.mjs
+- tests/basketboss-plan-swap.test.mjs
+- tests/basketboss-purchase-pantry-sync.test.mjs
+- tests/basketboss-pwa-release-cache.test.mjs
+- tests/basketboss-shared-shopping-backend.test.mjs
+- tests/helpers/household-plan-capture.mjs
+
+Every file changed from the native baseline
+- app.html
+- bb-household-auto-sync.js
+- bb-household-sharing.js
+- bb-pantry-inline.js
+- bb-plan-swap-host.js
+- bb-receipt-host.js
+- bb-receipt-inventory.js
+- bb-server-lib/bb-household-auto-sync.js
+- docs/qa/2026-11-28-household-auto-sync-safety.txt
+- docs/qa/2026-11-28-household-auto-sync-verification.txt
+- docs/qa/2026-11-28-household-native-integration.txt
+- docs/qa/2026-11-28-household-production-rollout.txt
+- docs/qa/2026-11-28-persistence-regressions.txt
+- functions/api/household/index.js
+- functions/api/receipt-inventory.js
+- index.html
+- pwa700/app.html
+- pwa700/bb-plan-swap-host.js
+- pwa700/manifest.json
+- pwa700/precache.js
+- pwa700/shopping-inventory.js
+- release-assets/export-pantry-recovery.js
+- release-assets/prepare-android-household-mac.command
+- release-assets/prepare-build64-household-mac.command
+- scripts/build-native-web.mjs
+- scripts/verify-household-auto-sync-postgres.mjs
+- shopping-inventory.js
+- sql/basketboss_household_auto_sync_v2_20261128.sql
+- tests/basketboss-account-deletion-household-barriers.test.mjs
+- tests/basketboss-account-pantry-live-browser.test.mjs
+- tests/basketboss-add-food-presentation-browser.test.mjs
+- tests/basketboss-autofill-variety-rotation.test.mjs
+- tests/basketboss-dietary-autofill.test.mjs
+- tests/basketboss-essential-save-feedback.test.mjs
+- tests/basketboss-household-auto-sync-app-hooks.test.mjs
+- tests/basketboss-household-auto-sync-apply-races.test.mjs
+- tests/basketboss-household-auto-sync-backend.test.mjs
+- tests/basketboss-household-auto-sync-browser.test.mjs
+- tests/basketboss-household-auto-sync-engine.test.mjs
+- tests/basketboss-household-auto-sync-integration.test.mjs
+- tests/basketboss-household-auto-sync-safety-api.test.mjs
+- tests/basketboss-household-auto-sync-v2-browser.test.mjs
+- tests/basketboss-household-client-lifecycle.test.mjs
+- tests/basketboss-household-email.test.mjs
+- tests/basketboss-household-pantry-events.test.mjs
+- tests/basketboss-household-production.test.mjs
+- tests/basketboss-household-release-launchers.test.mjs
+- tests/basketboss-household-request-deadline.test.mjs
+- tests/basketboss-ingredient-preferences.test.mjs
+- tests/basketboss-manual-pantry-sync.test.mjs
+- tests/basketboss-onboarding-milestones.test.mjs
+- tests/basketboss-onboarding-v2.test.mjs
+- tests/basketboss-pantry-autofill-app.test.mjs
+- tests/basketboss-pantry-durable-actions.test.mjs
+- tests/basketboss-pantry-editor-regression.test.mjs
+- tests/basketboss-pantry-pack-sync-api.test.mjs
+- tests/basketboss-pantry-policy-ui.test.mjs
+- tests/basketboss-pantry-quantity-display-browser.test.mjs
+- tests/basketboss-pantry-reconcile.test.mjs
+- tests/basketboss-pantry-recovery-export.test.mjs
+- tests/basketboss-pantry-selection.test.mjs
+- tests/basketboss-pantry-simple-input-browser.test.mjs
+- tests/basketboss-pantry-stock-levels-browser.test.mjs
+- tests/basketboss-pantry-stock-levels.test.mjs
+- tests/basketboss-partner-sharing-access.test.mjs
+- tests/basketboss-plan-compact.test.mjs
+- tests/basketboss-plan-move-host.test.mjs
+- tests/basketboss-plan-swap.test.mjs
+- tests/basketboss-purchase-pantry-sync.test.mjs
+- tests/basketboss-pwa-release-cache.test.mjs
+- tests/basketboss-shared-shopping-backend.test.mjs
+- tests/fixtures/android-ios-baseline.json
+- tests/helpers/household-plan-capture.mjs
