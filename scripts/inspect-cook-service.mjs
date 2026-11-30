@@ -7,7 +7,8 @@ const REPOSITORY='jbatiste12-debug/BasketBoss',PROJECT='basketboss-site';
 const API='https://api.cloudflare.com/client/v4/',NATIVE='capacitor://localhost';
 const HOSTS=Object.freeze([['apex','https://basketboss.co.uk'],['www','https://www.basketboss.co.uk']]);
 const MEAL_ROUTE='/api/bb173/generate';
-const ROUTES=new Set(['/api/tts','/api/cook-assistant',MEAL_ROUTE]);
+const MEAL_STATUS_ROUTE='/api/bb173/status';
+const ROUTES=new Set(['/api/tts','/api/cook-assistant',MEAL_ROUTE,MEAL_STATUS_ROUTE]);
 const QUOTA_SCHEMA_SQL="SELECT name FROM pragma_table_info('bb_ai_daily_usage')";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 // Pages tail IDs are opaque strings, not deployment/database UUIDs. Accept
@@ -80,14 +81,15 @@ async function boundedJSON(response,maximum){
 }
 async function publicProbe(perform,hostName,host,route,method){
  const headers={Origin:NATIVE,Accept:'application/json'};
- if(method==='OPTIONS'){headers['Access-Control-Request-Method']='POST';headers['Access-Control-Request-Headers']='authorization, content-type';}
+ const requestedMethod=route===MEAL_STATUS_ROUTE?'GET':'POST',requestedHeaders=route===MEAL_STATUS_ROUTE?['authorization']:['authorization','content-type'];
+ if(method==='OPTIONS'){headers['Access-Control-Request-Method']=requestedMethod;headers['Access-Control-Request-Headers']=requestedHeaders.join(', ');}
  if(method==='POST')headers['Content-Type']='application/json';
  try{
   const response=await perform(host+route,{method,headers,...(method==='POST'?{body:'{}'}:{}),redirect:'manual',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000)});
   const type=contentType(response.headers),methods=String(response.headers.get('Access-Control-Allow-Methods')||'').split(',').map(value=>value.trim().toUpperCase()),allowedHeaders=String(response.headers.get('Access-Control-Allow-Headers')||'').split(',').map(value=>value.trim().toLowerCase());
-  const cors=response.headers.get('Access-Control-Allow-Origin')===NATIVE&&!response.headers.has('Access-Control-Allow-Credentials')&&(method!=='OPTIONS'||methods.includes('POST')&&['authorization','content-type'].every(value=>allowedHeaders.includes(value)));
+  const cors=response.headers.get('Access-Control-Allow-Origin')===NATIVE&&!response.headers.has('Access-Control-Allow-Credentials')&&(method!=='OPTIONS'||methods.includes(requestedMethod)&&requestedHeaders.every(value=>allowedHeaders.includes(value)));
   let value=null;
-  if(type==='application/json'&&Number(response.headers.get('Content-Length')||0)<=2048)value=await boundedJSON(response,2048);
+  if(route!==MEAL_STATUS_ROUTE&&type==='application/json'&&Number(response.headers.get('Content-Length')||0)<=2048)value=await boundedJSON(response,2048);
   else try{await response.body?.cancel?.();}catch{}
   const codes=route===MEAL_ROUTE?MEAL_DIAGNOSTIC_CODES:DIAGNOSTIC_CODES;
   return {kind:'probe',host:hostName,route,method,status:status(response.status),contentType:type,nativeCors:cors,code:codes.has(value?.code)?value.code:null};
@@ -164,10 +166,10 @@ export function sanitizeCookTailEvent(value){
  if(!object(value))return null;
  let route;try{const address=value.event?.request?.url;if(typeof address!=='string'||address.length>8192)return null;route=new URL(address).pathname;}catch{return null;}
  if(!ROUTES.has(route))return null;
- const meal=route===MEAL_ROUTE,prefix=meal?'BB_MEAL_DIAGNOSTIC ':'BB_COOK_DIAGNOSTIC ';
+ const meal=route===MEAL_ROUTE||route===MEAL_STATUS_ROUTE,prefix=meal?'BB_MEAL_DIAGNOSTIC ':'BB_COOK_DIAGNOSTIC ';
  const stages=meal?MEAL_DIAGNOSTIC_STAGES:DIAGNOSTIC_STAGES,codes=meal?MEAL_DIAGNOSTIC_CODES:DIAGNOSTIC_CODES;
  const diagnostics=[];
- for(const entry of Array.isArray(value.logs)?value.logs:[]){
+ for(const entry of route!==MEAL_STATUS_ROUTE&&Array.isArray(value.logs)?value.logs:[]){
   if(entry?.level!=='warn'||!Array.isArray(entry.message))continue;
   for(const message of entry.message){
    if(typeof message!=='string'||message.length>512||!message.startsWith(prefix))continue;
@@ -220,7 +222,7 @@ export async function inspectCookService(env=process.env,options={}){
  const perform=options.perform||fetch,emit=options.emit||output;
  const probes=await Promise.all(HOSTS.flatMap(([name,host])=>[
   ['/api/tts','OPTIONS'],['/api/cook-assistant','OPTIONS'],['/api/tts','GET'],['/api/cook-assistant','POST'],
-  [MEAL_ROUTE,'OPTIONS'],[MEAL_ROUTE,'POST']
+  [MEAL_ROUTE,'OPTIONS'],[MEAL_ROUTE,'POST'],[MEAL_STATUS_ROUTE,'GET'],[MEAL_STATUS_ROUTE,'OPTIONS']
  ].map(async([route,method])=>{const result=await publicProbe(perform,name,host,route,method);emit(result);return result;})));
  const prefix='accounts/'+env.CLOUDFLARE_ACCOUNT_ID+'/pages/projects/'+PROJECT;
  const details=projectDetails(await cloudflare(env,prefix,'GET',perform,undefined,'project'),env.GITHUB_SHA);

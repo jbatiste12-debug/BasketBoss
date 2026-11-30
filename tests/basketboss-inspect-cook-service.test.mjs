@@ -56,21 +56,21 @@ test('only this repository main Actions environment and bounded token/account ty
 
 test('public probes run and emit before Cloudflare metadata, never authenticate or request AI',async()=>{
  const h=fixture(),result=await h.run('probe');
- assert.deepEqual(result,{mode:'probe',matchingSha:true,probes:12});
+ assert.deepEqual(result,{mode:'probe',matchingSha:true,probes:16});
  const publicCalls=h.calls.filter(call=>call.url.hostname!=='api.cloudflare.com');
- assert.equal(publicCalls.length,12);
+ assert.equal(publicCalls.length,16);
  assert.deepEqual(new Set(publicCalls.map(call=>call.url.origin)),new Set(['https://basketboss.co.uk','https://www.basketboss.co.uk']));
  for(const {url,options}of publicCalls){
   assert.equal(options.redirect,'manual');assert.equal(options.credentials,'omit');assert.equal(options.headers.Origin,'capacitor://localhost');
   assert.equal(Object.keys(options.headers).some(key=>key.toLowerCase()==='authorization'),false);
-  assert.equal(url.search,'');assert.ok(['/api/tts','/api/cook-assistant','/api/bb173/generate'].includes(url.pathname));
+  assert.equal(url.search,'');assert.ok(['/api/tts','/api/cook-assistant','/api/bb173/generate','/api/bb173/status'].includes(url.pathname));
   if(options.method==='POST'){assert.ok(['/api/cook-assistant','/api/bb173/generate'].includes(url.pathname));assert.equal(options.body,'{}');}
   else assert.ok(['GET','OPTIONS'].includes(options.method));
  }
  const apiCalls=h.calls.filter(call=>call.url.hostname==='api.cloudflare.com');
- assert.equal(apiCalls.length,2);assert.equal(apiCalls[0].options.method,'GET');assert.equal(apiCalls[0].emissions,12);
+ assert.equal(apiCalls.length,2);assert.equal(apiCalls[0].options.method,'GET');assert.equal(apiCalls[0].emissions,16);
  assert.equal(apiCalls[0].options.headers.Authorization,'Bearer '+ENV.CLOUDFLARE_API_TOKEN);
- assert.equal(h.sockets.length,0);assert.equal(h.emitted.filter(value=>value.kind==='probe').length,12);
+ assert.equal(h.sockets.length,0);assert.equal(h.emitted.filter(value=>value.kind==='probe').length,16);
  assert.deepEqual(h.emitted.find(value=>value.kind==='configuration'),{kind:'configuration',matchingSha:true,canonicalProductionReady:true,configuration:{aiEnabled:true,ttsEnabled:true,nodeCompatibilityEnabled:true,nodeCryptoCompatible:true,nodeCompatibilityExplicit:true,compatibilityDate:'2026-10-01',providerSecretBound:true,billingDatabaseBound:true,ttsStorageBound:true,ttsCapsReady:true}});
  assert.deepEqual(h.emitted.at(-1),{kind:'schema',schemaInspectionAvailable:true,quotaSchemaReady:true});
  assert.equal(h.emitted.filter(value=>value.kind==='probe').every(value=>value.nativeCors),true);
@@ -84,7 +84,7 @@ test('redirects, non-JSON responses and untrusted public codes are reported with
  }});
  await h.run('probe');
  const probes=h.emitted.filter(value=>value.kind==='probe');
- assert.equal(probes.filter(value=>value.status===301&&value.contentType==='text/html').length,6);
+ assert.equal(probes.filter(value=>value.status===301&&value.contentType==='text/html').length,8);
  assert.equal(probes.every(value=>value.nativeCors===false&&value.code===null),true);
  assert.doesNotMatch(JSON.stringify(h.emitted),new RegExp(PRIVATE));
  assert.equal(h.calls.filter(call=>call.url.hostname==='attacker.invalid').length,0);
@@ -97,7 +97,8 @@ test('generation public probes accept meal references only on the exact generati
  assert.equal(values.find(value=>value.host==='apex'&&value.route==='/api/bb173/generate').code,'BB_MEAL_SERVICE_FAILURE');
  assert.equal(values.find(value=>value.host==='www'&&value.route==='/api/bb173/generate').code,null);
  assert.equal(values.filter(value=>value.host==='apex'&&value.route!=='/api/bb173/generate').every(value=>value.code===null),true);
- assert.equal(values.filter(value=>value.host==='www'&&value.route!=='/api/bb173/generate').every(value=>value.code==='BB_COOK_PROVIDER_ACCESS'),true);
+ assert.equal(values.filter(value=>value.host==='www'&&['/api/tts','/api/cook-assistant'].includes(value.route)).every(value=>value.code==='BB_COOK_PROVIDER_ACCESS'),true);
+ assert.equal(values.filter(value=>value.route==='/api/bb173/status').every(value=>value.code===null),true);
  assert.doesNotMatch(JSON.stringify(h.emitted),new RegExp(PRIVATE));
 });
 
@@ -107,6 +108,25 @@ test('preflight requires the actual native request method and authorization head
  const probes=h.emitted.filter(value=>value.kind==='probe');
  assert.equal(probes.filter(value=>value.method==='OPTIONS').every(value=>!value.nativeCors),true);
  assert.equal(probes.filter(value=>value.method!=='OPTIONS').every(value=>value.nativeCors),true);
+});
+
+test('availability GET and its GET preflight expose metadata only and never read the response body',async()=>{
+ let bodyReads=0,bodyCancels=0;
+ const h=fixture({publicResponse:(url,options)=>{
+  if(url.pathname!=='/api/bb173/status')return new Response(null,{status:401,headers:{'Access-Control-Allow-Origin':'capacitor://localhost','Access-Control-Allow-Methods':'GET','Access-Control-Allow-Headers':'Authorization'}});
+  assert.equal(options.headers.Authorization,undefined);assert.equal(options.body,undefined);
+  if(options.method==='OPTIONS'){
+   assert.equal(options.headers['Access-Control-Request-Method'],'GET');
+   assert.equal(options.headers['Access-Control-Request-Headers'],'authorization');
+  }else assert.equal(options.method,'GET');
+  return {status:options.method==='OPTIONS'?204:200,headers:new Headers({'Content-Type':'application/json','Access-Control-Allow-Origin':'capacitor://localhost','Access-Control-Allow-Methods':'GET','Access-Control-Allow-Headers':'Authorization'}),
+   body:{getReader(){bodyReads++;throw Error(PRIVATE);},async cancel(){bodyCancels++;}}};
+ }});
+ await h.run('probe');
+ const probes=h.emitted.filter(value=>value.kind==='probe'),availability=probes.filter(value=>value.route==='/api/bb173/status');
+ assert.equal(availability.length,4);assert.equal(availability.every(value=>value.nativeCors&&value.code===null),true);
+ assert.equal(probes.filter(value=>value.method==='OPTIONS'&&value.route!=='/api/bb173/status').every(value=>!value.nativeCors),true,'a GET-only allowance cannot authorize the existing POST preflights');
+ assert.equal(bodyReads,0);assert.equal(bodyCancels,4);assert.doesNotMatch(JSON.stringify(h.emitted),new RegExp(PRIVATE));
 });
 
 test('fixed quota schema metadata reports only compatibility booleans and cannot block a tail',async()=>{
@@ -123,7 +143,7 @@ test('project identity and successful canonical production deployment are requir
  for(const projectPatch of [{name:'other'},{production_branch:'feature'},{domains:['attacker.invalid']},{canonical_deployment:null},{canonical_deployment:{id:DEPLOYMENT,environment:'preview',latest_stage:{name:'deploy',status:'success'}}}]){
   const h=fixture({projectPatch});await assert.rejects(()=>h.run('tail'),error=>['INSPECT_PROJECT','INSPECT_DEPLOYMENT'].includes(error.code));
   assert.equal(h.calls.some(call=>call.options.method==='POST'&&call.url.hostname==='api.cloudflare.com'),false);
-  assert.equal(h.emitted.filter(value=>value.kind==='probe').length,12,'even a metadata failure preserves HTTP evidence');
+  assert.equal(h.emitted.filter(value=>value.kind==='probe').length,16,'even a metadata failure preserves HTTP evidence');
  }
  const h=fixture();h.project.canonical_deployment.deployment_trigger.metadata.commit_hash='c'.repeat(40);
  assert.equal((await h.run('probe')).matchingSha,false);assert.equal(h.emitted.find(value=>value.kind==='configuration').matchingSha,false);
@@ -169,6 +189,16 @@ test('generation failures before headers retain only outcome and method enums, n
  }
  const value=mealTrace();value.logs=[{level:'warn',message:Array(70).fill(mealDiagnostic())}];
  assert.equal(sanitizeCookTailEvent(value).diagnostics.length,32);
+});
+
+test('availability tail retains only safe metadata and discards all status bodies, headers and log content',()=>{
+ const value=mealTrace();value.event.request.url='https://basketboss.co.uk/api/bb173/status?access_token='+PRIVATE;value.event.request.method='GET';
+ value.event.response.status=200;value.event.response.body={status:PRIVATE,siteKey:PRIVATE,checks:[PRIVATE]};value.logs.push({level:'warn',message:[diagnostic(),PRIVATE]});value.outcome='ok';
+ assert.deepEqual(sanitizeCookTailEvent(value),{route:'/api/bb173/status',method:'GET',status:200,outcome:'ok',originKind:'native',diagnostics:[]});
+ assert.doesNotMatch(JSON.stringify(sanitizeCookTailEvent(value)),new RegExp(PRIVATE));
+ delete value.event.response;value.outcome='canceled';
+ assert.deepEqual(sanitizeCookTailEvent(value),{route:'/api/bb173/status',method:'GET',status:null,outcome:'canceled',originKind:'native',diagnostics:[]});
+ value.event.request.url='https://basketboss.co.uk/api/bb173/status/';assert.equal(sanitizeCookTailEvent(value),null);
 });
 
 test('generation tail records use the existing bounded listener and always delete the temporary capability',async()=>{
@@ -255,7 +285,7 @@ test('Cloudflare rejection preserves fixed operation, HTTP status and numeric co
  assert.deepEqual(failure,{kind:'failure',code:'INSPECT_API',operation:'tail_create',status:403,cloudflareCodes:[10000,10013]});
  assert.doesNotMatch(JSON.stringify(failure),new RegExp(PRIVATE));
  assert.equal(h.sockets.length,0);assert.equal(h.calls.at(-1).options.method,'POST');
- assert.equal(h.emitted.filter(value=>value.kind==='probe').length,12,'HTTP evidence survives a tail permission failure');
+ assert.equal(h.emitted.filter(value=>value.kind==='probe').length,16,'HTTP evidence survives a tail permission failure');
 });
 
 test('non-JSON and network API failures retain only response metadata, and tail cleanup retains its own operation',async()=>{
