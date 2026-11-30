@@ -6,7 +6,9 @@ import {fileURLToPath} from 'node:url';
 const REPOSITORY='jbatiste12-debug/BasketBoss',PROJECT='basketboss-site';
 const API='https://api.cloudflare.com/client/v4/',NATIVE='capacitor://localhost';
 const HOSTS=Object.freeze([['apex','https://basketboss.co.uk'],['www','https://www.basketboss.co.uk']]);
-const ROUTES=new Set(['/api/tts','/api/cook-assistant']);
+const MEAL_ROUTE='/api/bb173/generate';
+const MEAL_STATUS_ROUTE='/api/bb173/status';
+const ROUTES=new Set(['/api/tts','/api/cook-assistant',MEAL_ROUTE,MEAL_STATUS_ROUTE]);
 const QUOTA_SCHEMA_SQL="SELECT name FROM pragma_table_info('bb_ai_daily_usage')";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 // Pages tail IDs are opaque strings, not deployment/database UUIDs. Accept
@@ -24,6 +26,13 @@ const DIAGNOSTIC_CODES=new Set([
  'BB_COOK_CONFIG_LIMITS_UNAVAILABLE','BB_COOK_CONFIG_PROVIDER_UNAVAILABLE','BB_COOK_ORIGIN_REJECTED',
  'BB_COOK_REQUEST_INVALID','BB_COOK_REQUEST_CANCELLED','BB_COOK_METHOD_REJECTED'
 ]);
+const MEAL_DIAGNOSTIC_STAGES=new Set(['request','provider_request','provider_response','response_validation']);
+const MEAL_DIAGNOSTIC_CODES=new Set([
+ 'BB_MEAL_PROVIDER_ACCESS','BB_MEAL_PROVIDER_LIMIT','BB_MEAL_PROVIDER_UNAVAILABLE',
+ 'BB_MEAL_PROVIDER_REJECTED','BB_MEAL_PROVIDER_RESPONSE','BB_MEAL_RESPONSE_INVALID',
+ 'BB_MEAL_TIMEOUT','BB_MEAL_SERVICE_FAILURE'
+]);
+const MEAL_METHODS=new Set(['GET','POST','OPTIONS']);
 const OUTCOMES=new Set(['ok','exception','exceededCpu','exceededMemory','canceled','unknown']);
 const FAILURES=new Set(['INSPECT_ENVIRONMENT','INSPECT_MODE','INSPECT_CREDENTIALS','INSPECT_API',
  'INSPECT_PROJECT','INSPECT_DEPLOYMENT','INSPECT_TAIL_RESPONSE','INSPECT_TAIL_URL','INSPECT_TAIL_SOCKET','INSPECT_TAIL_CLEANUP']);
@@ -72,16 +81,18 @@ async function boundedJSON(response,maximum){
 }
 async function publicProbe(perform,hostName,host,route,method){
  const headers={Origin:NATIVE,Accept:'application/json'};
- if(method==='OPTIONS'){headers['Access-Control-Request-Method']='POST';headers['Access-Control-Request-Headers']='authorization, content-type';}
+ const requestedMethod=route===MEAL_STATUS_ROUTE?'GET':'POST',requestedHeaders=route===MEAL_STATUS_ROUTE?['authorization']:['authorization','content-type'];
+ if(method==='OPTIONS'){headers['Access-Control-Request-Method']=requestedMethod;headers['Access-Control-Request-Headers']=requestedHeaders.join(', ');}
  if(method==='POST')headers['Content-Type']='application/json';
  try{
   const response=await perform(host+route,{method,headers,...(method==='POST'?{body:'{}'}:{}),redirect:'manual',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000)});
   const type=contentType(response.headers),methods=String(response.headers.get('Access-Control-Allow-Methods')||'').split(',').map(value=>value.trim().toUpperCase()),allowedHeaders=String(response.headers.get('Access-Control-Allow-Headers')||'').split(',').map(value=>value.trim().toLowerCase());
-  const cors=response.headers.get('Access-Control-Allow-Origin')===NATIVE&&!response.headers.has('Access-Control-Allow-Credentials')&&(method!=='OPTIONS'||methods.includes('POST')&&['authorization','content-type'].every(value=>allowedHeaders.includes(value)));
+  const cors=response.headers.get('Access-Control-Allow-Origin')===NATIVE&&!response.headers.has('Access-Control-Allow-Credentials')&&(method!=='OPTIONS'||methods.includes(requestedMethod)&&requestedHeaders.every(value=>allowedHeaders.includes(value)));
   let value=null;
-  if(type==='application/json'&&Number(response.headers.get('Content-Length')||0)<=2048)value=await boundedJSON(response,2048);
+  if(route!==MEAL_STATUS_ROUTE&&type==='application/json'&&Number(response.headers.get('Content-Length')||0)<=2048)value=await boundedJSON(response,2048);
   else try{await response.body?.cancel?.();}catch{}
-  return {kind:'probe',host:hostName,route,method,status:status(response.status),contentType:type,nativeCors:cors,code:DIAGNOSTIC_CODES.has(value?.code)?value.code:null};
+  const codes=route===MEAL_ROUTE?MEAL_DIAGNOSTIC_CODES:DIAGNOSTIC_CODES;
+  return {kind:'probe',host:hostName,route,method,status:status(response.status),contentType:type,nativeCors:cors,code:codes.has(value?.code)?value.code:null};
  }catch{return {kind:'probe',host:hostName,route,method,status:null,contentType:'missing',nativeCors:false,code:null};}
 }
 // Public startup readiness only: no account credentials, proof or AI request.
@@ -155,18 +166,20 @@ export function sanitizeCookTailEvent(value){
  if(!object(value))return null;
  let route;try{const address=value.event?.request?.url;if(typeof address!=='string'||address.length>8192)return null;route=new URL(address).pathname;}catch{return null;}
  if(!ROUTES.has(route))return null;
+ const meal=route===MEAL_ROUTE||route===MEAL_STATUS_ROUTE,prefix=meal?'BB_MEAL_DIAGNOSTIC ':'BB_COOK_DIAGNOSTIC ';
+ const stages=meal?MEAL_DIAGNOSTIC_STAGES:DIAGNOSTIC_STAGES,codes=meal?MEAL_DIAGNOSTIC_CODES:DIAGNOSTIC_CODES;
  const diagnostics=[];
- for(const entry of Array.isArray(value.logs)?value.logs:[]){
+ for(const entry of route!==MEAL_STATUS_ROUTE&&Array.isArray(value.logs)?value.logs:[]){
   if(entry?.level!=='warn'||!Array.isArray(entry.message))continue;
   for(const message of entry.message){
-   if(typeof message!=='string'||message.length>512||!message.startsWith('BB_COOK_DIAGNOSTIC '))continue;
-   let item;try{item=JSON.parse(message.slice('BB_COOK_DIAGNOSTIC '.length));}catch{continue;}
-   if(!object(item)||Object.keys(item).length!==3||!['stage','code','status'].every(key=>Object.hasOwn(item,key))||!DIAGNOSTIC_STAGES.has(item.stage)||!DIAGNOSTIC_CODES.has(item.code)||!Number.isInteger(item.status)||item.status<400||item.status>599)continue;
+   if(typeof message!=='string'||message.length>512||!message.startsWith(prefix))continue;
+   let item;try{item=JSON.parse(message.slice(prefix.length));}catch{continue;}
+   if(!object(item)||Object.keys(item).length!==3||!['stage','code','status'].every(key=>Object.hasOwn(item,key))||!stages.has(item.stage)||!codes.has(item.code)||!Number.isInteger(item.status)||item.status<400||item.status>599)continue;
    diagnostics.push({stage:item.stage,code:item.code,status:item.status});if(diagnostics.length===32)break;
   }
   if(diagnostics.length===32)break;
  }
- return {route,status:status(value.event?.response?.status),outcome:OUTCOMES.has(value.outcome)?value.outcome:'unknown',originKind:originKind(value.event?.request?.headers),diagnostics};
+ return {route,...(meal?{method:MEAL_METHODS.has(value.event?.request?.method)?value.event.request.method:'other'}:{}),status:status(value.event?.response?.status),outcome:OUTCOMES.has(value.outcome)?value.outcome:'unknown',originKind:originKind(value.event?.request?.headers),diagnostics};
 }
 
 async function listen(url,{WebSocket:Socket,emit,setTimeout:later,clearTimeout:clear}){
@@ -208,7 +221,8 @@ export async function inspectCookService(env=process.env,options={}){
  const mode=options.mode||env.BB_COOK_INSPECT_MODE;requireCookInspectEnvironment(env,mode);
  const perform=options.perform||fetch,emit=options.emit||output;
  const probes=await Promise.all(HOSTS.flatMap(([name,host])=>[
-  ['/api/tts','OPTIONS'],['/api/cook-assistant','OPTIONS'],['/api/tts','GET'],['/api/cook-assistant','POST']
+  ['/api/tts','OPTIONS'],['/api/cook-assistant','OPTIONS'],['/api/tts','GET'],['/api/cook-assistant','POST'],
+  [MEAL_ROUTE,'OPTIONS'],[MEAL_ROUTE,'POST'],[MEAL_STATUS_ROUTE,'GET'],[MEAL_STATUS_ROUTE,'OPTIONS']
  ].map(async([route,method])=>{const result=await publicProbe(perform,name,host,route,method);emit(result);return result;})));
  const prefix='accounts/'+env.CLOUDFLARE_ACCOUNT_ID+'/pages/projects/'+PROJECT;
  const details=projectDetails(await cloudflare(env,prefix,'GET',perform,undefined,'project'),env.GITHUB_SHA);
