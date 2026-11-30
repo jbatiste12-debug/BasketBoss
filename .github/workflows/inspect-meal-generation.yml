@@ -2,7 +2,7 @@ name: Inspect meal generation public boundaries
 
 on:
   push:
-    branches: [fix/meal-generation-error-reporting-20261117]
+    branches: [fix/meal-generation-error-reporting-20261117, fix/cook-scan-interrupted-20261130]
     paths: [.github/workflows/inspect-meal-generation.yml]
   workflow_dispatch:
 
