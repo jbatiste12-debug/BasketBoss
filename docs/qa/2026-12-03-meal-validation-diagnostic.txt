@@ -1,0 +1,57 @@
+Meal-generation rejection diagnostics — 3 December 2026
+
+Confirmed incident evidence
+The30November90-second capture recorded native status requests returning200,
+then two native POST/api/bb173/generate requests returning502 with
+BB_MEAL_RESPONSE_INVALID at response_validation. The fixed diagnostic did not
+identify which recipe rule failed. No recipe, photo, ingredient list, user ID or
+account token was captured. The optional image-ticket helper catches its own
+failures and returnsnull, so those failures should not discard a valid recipe.
+
+Change scope
+An optional rejection observer receives only one of eight fixed stage labels:
+structure, servings, timing, method, dietary, extra limit, ingredient ownership
+or extra consistency. The same failed response retains its existing HTTPstatus,
+error message and reference. Accepted recipes emit no rejection diagnostic.
+Observer failures cannot change the result. Scan branches retain their existing
+behavior. The inspector accepts only those exact labels in its existing redacted
+record shape; arbitrary fields and messages remain excluded.
+
+The current zero-cook restriction remains unchanged. A synthetic salad with
+cookMinutes0 is still rejected and the same fixture with1 passes. That is one
+possible rejection category, not an identified cause of the live incident.
+
+Preservation verification
+-109 focused meal/photo/image/native-origin checks passed, no skips.
+-164 combined operational/API/validation checks passed, no skips.
+-31,983 baseline/proposed Boolean and exception comparisons passed across10,187
+ synthetic cases, with no observer anomalies. Scan/receipt cases are included.
+-Independent review passed9,752 comparisons across2,438 synthetic cases and330
+ property-access order comparisons. Original predicate order and thresholds stay
+ intact. These counts overlap and must not be added together.
+-30 inspector tests passed, including CLI child-process tests with a synthetic
+ lingering WebSocket. Cleanup completes before successful exit0 or failed exit1;
+ both output streams flush before standalone exit. Imported callers never exit.
+ The prior CLI hung after logging completion; this avoids the previous extra
+ wait for the Actions job timeout without shortening the capture or cleanup.
+
+Unchanged boundaries
+No auth/session configuration or handler, subscription entitlement, billing,
+account-deletion lock, onboarding restoration, quota, database schema, provider
+request/prompt, budget/quantity/serving calculation or recipe acceptance rule is
+changed. No new AI retry or fallback is introduced. No authenticated customer AI
+request or model call was made automatically during preparation or verification.
+
+This is diagnosis, not a recipe-generation fix. The exact rejection category must
+be captured on the deployed version before selecting a fix. The diagnostic runs
+on the server and does not require a replacement iPhone build.
+
+Changed files
+-functions/api/bb173/[action].js
+-bb-server-lib/bb-meal-service-error.js
+-scripts/inspect-cook-service.mjs
+-.github/workflows/inspect-cook-service.yml
+-tests/basketboss-meal-service-error.test.mjs
+-tests/basketboss-meal-validation-diagnostic.test.mjs
+-tests/basketboss-inspect-cook-service.test.mjs
+-docs/qa/2026-12-03-meal-validation-diagnostic.txt

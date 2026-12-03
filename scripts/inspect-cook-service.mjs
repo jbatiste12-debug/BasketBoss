@@ -26,7 +26,11 @@ const DIAGNOSTIC_CODES=new Set([
  'BB_COOK_CONFIG_LIMITS_UNAVAILABLE','BB_COOK_CONFIG_PROVIDER_UNAVAILABLE','BB_COOK_ORIGIN_REJECTED',
  'BB_COOK_REQUEST_INVALID','BB_COOK_REQUEST_CANCELLED','BB_COOK_METHOD_REJECTED'
 ]);
-const MEAL_DIAGNOSTIC_STAGES=new Set(['request','provider_request','provider_response','response_validation']);
+const MEAL_DIAGNOSTIC_STAGES=new Set([
+ 'request','provider_request','provider_response','response_validation',
+ 'validation_structure','validation_servings','validation_timing','validation_method',
+ 'validation_dietary','validation_extras_limit','validation_ownership','validation_extras_consistency'
+]);
 const MEAL_DIAGNOSTIC_CODES=new Set([
  'BB_MEAL_PROVIDER_ACCESS','BB_MEAL_PROVIDER_LIMIT','BB_MEAL_PROVIDER_UNAVAILABLE',
  'BB_MEAL_PROVIDER_REJECTED','BB_MEAL_PROVIDER_RESPONSE','BB_MEAL_RESPONSE_INVALID',
@@ -249,4 +253,9 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   const args=process.argv.slice(2);requireThat(args.length===0||args.length===1&&['--probe','--tail'].includes(args[0]),'INSPECT_MODE');
   const result=await inspectCookService(process.env,args.length?{mode:args[0].slice(2)}:{});if(result.mode==='probe')for(const [name,host]of HOSTS)output(await inspectAppleVerifierHealth(fetch,name,host));output({kind:'complete',...result});
  }catch(error){output(cookInspectionFailure(error));process.exitCode=1;}
+ // A closed tail may leave a transport handle alive in Node. The inspection
+ // promise has already awaited capability deletion; flush both streams before
+ // ending this standalone command. Imported callers keep their normal lifetime.
+ await Promise.all([process.stdout,process.stderr].map(stream=>new Promise(resolve=>stream.write('',resolve))));
+ process.exit(process.exitCode??0);
 }

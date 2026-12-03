@@ -82,7 +82,7 @@ test('unreadable provider JSON, missing text and malformed recipe JSON have dist
 });
 
 test('validation rejection cannot return a recipe or issue a picture ticket',async()=>withHarness({provide:()=>providerRecipe({...recipe(),ingredients:[{name:'Chicken',quantity:'250 g',fromHome:true}]})},async h=>{
- const result=await h.request();assertSafeFailure(h,result,'BB_MEAL_RESPONSE_INVALID','response_validation');
+ const result=await h.request();assertSafeFailure(h,result,'BB_MEAL_RESPONSE_INVALID','validation_ownership');
  assert.equal(result.body.recipe,undefined);assert.equal(result.body.mealImage,undefined);assert.equal(h.calls.length,1);
 }));
 

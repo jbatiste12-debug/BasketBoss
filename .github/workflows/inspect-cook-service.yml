@@ -57,6 +57,8 @@ jobs:
           tests/basketboss-inspect-cook-service.test.mjs
           tests/basketboss-household-production.test.mjs
           tests/basketboss-prepare-cook-ai-voice.test.mjs
+          tests/basketboss-meal-service-error.test.mjs
+          tests/basketboss-meal-validation-diagnostic.test.mjs
   probe:
     needs: portable
     if: github.repository == 'jbatiste12-debug/BasketBoss' && github.ref == 'refs/heads/main'
