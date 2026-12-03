@@ -10,7 +10,9 @@ const MESSAGES=Object.freeze({
  BB_MEAL_TIMEOUT:'The AI request took too long. Please try again shortly.',
  BB_MEAL_SERVICE_FAILURE:'AI is temporarily unavailable. Your saved ingredients were not changed. Please try again shortly.'
 });
-const STAGES=new Set(['request','provider_request','provider_response','response_validation']);
+const STAGES=new Set(['request','provider_request','provider_response','response_validation',
+ 'validation_structure','validation_servings','validation_timing','validation_method',
+ 'validation_dietary','validation_extras_limit','validation_ownership','validation_extras_consistency']);
 const knownCode=code=>typeof code==='string'&&Object.hasOwn(MESSAGES,code);
 export function mealProviderCode(status){
  return status===401||status===403?'BB_MEAL_PROVIDER_ACCESS':status===429?'BB_MEAL_PROVIDER_LIMIT':

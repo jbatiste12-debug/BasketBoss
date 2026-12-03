@@ -154,9 +154,18 @@ function ingredientNamedBy(item,known){
     return required.length===available.length&&required.every((token,index)=>token===available[index]);
   });
 }
-export function validateGeminiResult(action, result, input){
+export function validateGeminiResult(action, result, input, onRejection){
   const str=(x,max)=>typeof x==='string'&&x.trim().length>0&&x.length<=max;
-  if(!result||typeof result!=='object'||Array.isArray(result))return false;
+  // Observe a fixed category only after the existing rule has rejected a meal.
+  // Diagnostics cannot change the Boolean result or receive recipe/input data.
+  const reject=stage=>{
+    if(action==='generate'&&typeof onRejection==='function')try{
+      const notified=onRejection(stage);
+      if(notified&&typeof notified.then==='function')Promise.resolve(notified).catch(()=>{});
+    }catch{}
+    return false;
+  };
+  if(!result||typeof result!=='object'||Array.isArray(result))return reject('validation_structure');
   if(action==='scan'&&input?.scanKind==='receipt_inventory'){
     const text=(x,max)=>typeof x==='string'&&x.length<=max;
     const amount=(x,max)=>x===null||typeof x==='number'&&Number.isFinite(x)&&Math.abs(x)<=max;
@@ -183,29 +192,29 @@ export function validateGeminiResult(action, result, input){
   if(action==='scan')return Array.isArray(result.items)&&result.items.length<=20&&
     result.items.every(x=>x&&str(x.name,80)&&str(x.estimatedQuantity,120)&&
       ['high','medium','low'].includes(x.confidence)&&typeof x.notes==='string'&&x.notes.length<=300);
-  if(!str(result.title,160)||!str(result.summary,700)||
-      !Number.isInteger(result.servings)||result.servings!==input.servings||
-      !Number.isInteger(result.prepMinutes)||result.prepMinutes<0||result.prepMinutes>240||
-      !Number.isInteger(result.cookMinutes)||result.cookMinutes<1||result.cookMinutes>360||
-      !Array.isArray(result.ingredients)||result.ingredients.length<1||result.ingredients.length>25||
-      !result.ingredients.every(x=>x&&str(x.name,120)&&str(x.quantity,120)&&typeof x.fromHome==='boolean')||
-      !Array.isArray(result.steps)||result.steps.length<1||result.steps.length>15||
-      !result.steps.every(x=>str(x,600)&&str(cookMethod.normalizeStep(x,result),600))||
-      !Array.isArray(result.extraIngredients)||!result.extraIngredients.every(x=>str(x,120))||
+  if(!str(result.title,160)||!str(result.summary,700))return reject('validation_structure');
+  if(!Number.isInteger(result.servings)||result.servings!==input.servings)return reject('validation_servings');
+  if(!Number.isInteger(result.prepMinutes)||result.prepMinutes<0||result.prepMinutes>240||
+      !Number.isInteger(result.cookMinutes)||result.cookMinutes<1||result.cookMinutes>360)return reject('validation_timing');
+  if(!Array.isArray(result.ingredients)||result.ingredients.length<1||result.ingredients.length>25||
+      !result.ingredients.every(x=>x&&str(x.name,120)&&str(x.quantity,120)&&typeof x.fromHome==='boolean'))return reject('validation_structure');
+  if(!Array.isArray(result.steps)||result.steps.length<1||result.steps.length>15||
+      !result.steps.every(x=>str(x,600)&&str(cookMethod.normalizeStep(x,result),600)))return reject('validation_method');
+  if(!Array.isArray(result.extraIngredients)||!result.extraIngredients.every(x=>str(x,120))||
       !Array.isArray(result.allergens)||result.allergens.length>25||!result.allergens.every(x=>str(x,120))||
-      !Array.isArray(result.safetyNotes)||result.safetyNotes.length>25||!result.safetyNotes.every(x=>str(x,400)))return false;
-  if(!validDietaryPreferences(input.dietaryPreferences)||!dietary.recipeAllowed({ingredients:result.ingredients},input.dietaryPreferences||[]))return false;
+      !Array.isArray(result.safetyNotes)||result.safetyNotes.length>25||!result.safetyNotes.every(x=>str(x,400)))return reject('validation_structure');
+  if(!validDietaryPreferences(input.dietaryPreferences)||!dietary.recipeAllowed({ingredients:result.ingredients},input.dietaryPreferences||[]))return reject('validation_dietary');
   const max=input.mode==='only_have'?0:2;
   const bought=result.ingredients.filter(x=>x.fromHome===false);
   const owned=result.ingredients.filter(x=>x.fromHome===true);
-  if(result.extraIngredients.length>max || bought.length>max)return false;
+  if(result.extraIngredients.length>max || bought.length>max)return reject('validation_extras_limit');
   if(!owned.every(x=>ingredientTokens(x.name).join(' ')==='water'||
-      ingredientNamedBy(x.name,input.ingredients)))return false;
+      ingredientNamedBy(x.name,input.ingredients)))return reject('validation_ownership');
   // The model's shopping list and purchased-ingredient flags must agree.
-  if(bought.length!==result.extraIngredients.length)return false;
+  if(bought.length!==result.extraIngredients.length)return reject('validation_extras_consistency');
   if(!bought.every(x=>ingredientNamedBy(x.name,result.extraIngredients))||
-     !result.extraIngredients.every(name=>ingredientNamedBy(name,bought.map(x=>x.name))))return false;
-  if(new Set(result.extraIngredients.map(x=>ingredientTokens(x).join(' '))).size!==result.extraIngredients.length)return false;
+     !result.extraIngredients.every(name=>ingredientNamedBy(name,bought.map(x=>x.name))))return reject('validation_extras_consistency');
+  if(new Set(result.extraIngredients.map(x=>ingredientTokens(x).join(' '))).size!==result.extraIngredients.length)return reject('validation_extras_consistency');
   return true;
 }
 
@@ -434,7 +443,7 @@ async function gemini(action,body,env,member,origin){
     if(!txt)throw Error('missing');
     const output=JSON.parse(txt.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
     stage='response_validation';
-    if(!validateGeminiResult(action,output,body))throw Error('schema');
+    if(!validateGeminiResult(action,output,body,rejectedStage=>{stage=rejectedStage;}))throw Error('schema');
     return respond(action==='scan'?
       body.scanKind==='receipt_inventory'?{ok:true,aiGenerated:true,reviewRequired:true,warning:'Review every food, essential, quantity, paid price and total before confirming. Confirmed food updates Pantry; non-food stays in Weekly Essentials.',receiptInventory:output}:
       body.scanKind==='receipt_prices'?{ok:true,aiGenerated:true,reviewRequired:true,warning:'Review each product, pack and price before saving for future shops.',receiptPrices:output}:

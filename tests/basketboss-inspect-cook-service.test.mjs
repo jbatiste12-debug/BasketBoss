@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {inspectCookService,requireCookInspectEnvironment,sanitizeCookTailEvent,validateCookTailURL,cookInspectionFailure,COOK_INSPECT_LIMITS,inspectAppleVerifierHealth} from '../scripts/inspect-cook-service.mjs';
 
 const COMMIT='a'.repeat(40),DEPLOYMENT='11111111-1111-4111-8111-111111111111',TAIL='22222222-2222-4222-8222-222222222222';
@@ -176,6 +181,23 @@ test('generation tail accepts only its own exact prefix, stages and codes withou
  }
 });
 
+test('recipe validation diagnostics expose only fixed reasons and retain all redaction boundaries',()=>{
+ const stages=['validation_structure','validation_servings','validation_timing','validation_method',
+  'validation_dietary','validation_extras_limit','validation_ownership','validation_extras_consistency'];
+ for(const stage of stages){
+  const value=mealTrace();
+  value.logs=[{level:'warn',message:[mealDiagnostic({stage,code:'BB_MEAL_RESPONSE_INVALID'}),
+   mealDiagnostic({stage,code:'BB_MEAL_RESPONSE_INVALID',recipe:PRIVATE}),
+   mealDiagnostic({stage:stage+PRIVATE,code:'BB_MEAL_RESPONSE_INVALID'}),
+   mealDiagnostic({stage:'validation_'+PRIVATE,code:'BB_MEAL_RESPONSE_INVALID'})]}];
+  const sanitized=sanitizeCookTailEvent(value);
+  assert.deepEqual(sanitized.diagnostics,[{stage,code:'BB_MEAL_RESPONSE_INVALID',status:502}]);
+  assert.doesNotMatch(JSON.stringify(sanitized),new RegExp(PRIVATE));
+  const status=mealTrace();status.event.request.url='https://basketboss.co.uk/api/bb173/status';status.logs=value.logs;
+  assert.deepEqual(sanitizeCookTailEvent(status).diagnostics,[],'availability still discards all diagnostic content');
+ }
+});
+
 test('generation failures before headers retain only outcome and method enums, not exception or body data',()=>{
  for(const outcome of ['canceled','exceededCpu','exceededMemory']){
   const value=mealTrace();delete value.event.response;value.outcome=outcome;value.logs=[{level:'error',message:[PRIVATE]}];
@@ -346,4 +368,51 @@ test('public Apple startup probe sends no account or proof and retains only fixe
 
 test('Apple startup probe preserves extended fixed module failure categories',async()=>{
  for(const cause of['DYNAMIC_IMPORT','UNDEFINED_PROTOTYPE','MISSING_GLOBAL','JSON_IMPORT','TYPE_ERROR']){const reference='BB_BETA_APPLE_MODULE_'+cause;const value=await inspectAppleVerifierHealth(async()=>Response.json({ready:false,reference},{status:503}));assert.equal(value.reference,reference);}
+});
+
+test('standalone CLI waits for tail cleanup, flushes output and exits despite a lingering socket handle',()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'bb-inspect-cli-'));
+ const preload=path.join(directory,'fixture.mjs'),script=fileURLToPath(new URL('../scripts/inspect-cook-service.mjs',import.meta.url));
+ const project={name:'basketboss-site',production_branch:'main',domains:['basketboss.co.uk'],canonical_deployment:{id:DEPLOYMENT,environment:'production',latest_stage:{name:'deploy',status:'success'},deployment_trigger:{metadata:{commit_hash:COMMIT}}},deployment_configs:{production:{}}};
+ fs.writeFileSync(preload,`
+  import fs from 'node:fs';
+  const project=${JSON.stringify(project)};
+  globalThis.fetch=async(address,options)=>{
+   const url=new URL(address);
+   if(url.hostname==='api.cloudflare.com'){
+    if(options.method==='GET')return Response.json({success:true,result:project});
+    if(options.method==='POST'&&url.pathname.endsWith('/tails'))return Response.json({success:true,result:{id:${JSON.stringify(TAIL)},url:'wss://tail.developers.workers.dev/synthetic'}});
+    if(options.method==='DELETE'){
+     fs.writeFileSync(process.env.BB_INSPECT_CLI_RECORD,'started');
+     await new Promise(resolve=>setTimeout(resolve,50));
+     const failed=process.env.BB_INSPECT_CLI_FAIL==='true';
+     fs.writeFileSync(process.env.BB_INSPECT_CLI_RECORD,failed?'failed':'finished');
+     process.stderr.write('synthetic cleanup finished\\n');
+     return Response.json({success:!failed,result:null,errors:failed?[{code:10000,message:${JSON.stringify(PRIVATE)}}]:[]},{status:failed?403:200});
+    }
+    throw Error('Unexpected synthetic API operation');
+   }
+   if(!['basketboss.co.uk','www.basketboss.co.uk'].includes(url.hostname))throw Error('External request forbidden');
+   const headers={'Access-Control-Allow-Origin':'capacitor://localhost','Access-Control-Allow-Methods':'GET, POST','Access-Control-Allow-Headers':'Authorization, Content-Type'};
+   return options.method==='OPTIONS'?new Response(null,{status:204,headers}):Response.json({code:'BB_COOK_AUTH_REQUIRED'},{status:401,headers});
+  };
+  globalThis.WebSocket=class extends EventTarget{
+   constructor(){super();this.lingering=setInterval(()=>{},50);queueMicrotask(()=>{this.dispatchEvent(new Event('open'));setTimeout(()=>this.dispatchEvent(new Event('close')),5);});}
+   send(){} close(){}
+  };
+ `);
+ try{
+  for(const failed of [false,true]){
+   const record=path.join(directory,failed?'failed.txt':'ok.txt');
+   const child=spawnSync(process.execPath,['--import',preload,script,'--tail'],{encoding:'utf8',timeout:3000,maxBuffer:1024*1024,env:{...ENV,BB_INSPECT_CLI_RECORD:record,BB_INSPECT_CLI_FAIL:String(failed)}});
+   assert.equal(child.error,undefined,'CLI must exit without the test timeout killing it');
+   assert.equal(child.signal,null);assert.equal(child.status,failed?1:0);
+   assert.equal(fs.readFileSync(record,'utf8'),failed?'failed':'finished','tail deletion must settle before process exit');
+   const lines=child.stdout.trim().split('\n').map(line=>JSON.parse(line));
+   if(failed)assert.deepEqual(lines.at(-1),{kind:'failure',code:'INSPECT_TAIL_CLEANUP',operation:'tail_delete',status:403,cloudflareCodes:[10000]});
+   else assert.deepEqual(lines.at(-1),{kind:'complete',mode:'tail',matchingSha:true,received:0,emitted:0,stopReason:'closed'});
+   assert.match(child.stderr,/synthetic cleanup finished\n$/,'stderr must be flushed as well as the final JSON');
+   assert.doesNotMatch(child.stdout+child.stderr,new RegExp(PRIVATE));
+  }
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
 });
