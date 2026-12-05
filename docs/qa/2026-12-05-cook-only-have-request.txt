@@ -1,0 +1,50 @@
+Cook only-have generation request — 5 December 2026
+
+Confirmed failure
+The production capture on a62b931 recorded three web POST requests to
+/api/bb173/generate at 05:00:34, 05:00:42 and 05:00:49 UTC. All returned
+HTTP 502, outcome ok, BB_MEAL_RESPONSE_INVALID and validation_extras_limit.
+The existing only-have validator rejects either purchased ingredient flags
+or an extras list above zero. The trace does not contain recipe bodies, so
+it cannot distinguish incorrect ownership flags from added foods.
+
+Approved change
+Only geminiRequest() changes. For only_have, the provider's ingredient-name
+schema lists the selected labels plus plain Water. The request explicitly
+requires fromHome:true and an empty extraIngredients array, and says to
+retain compound foods rather than split their components into extra foods.
+The array schema requests maxItems:"0". The response shape is unchanged.
+
+Preserved boundaries
+The recipe validator and every source byte outside geminiRequest() remain
+unchanged. Two-extra-mode and all three scan request branches match baseline.
+There are no changes to auth, account-deletion locks, onboarding restoration,
+billing, entitlements, quotas, dietary/food identity checks, database schemas,
+servings, budget or quantity calculations, native code, UI or routing.
+No extra provider request, automatic retry or allowance bypass is introduced.
+
+Verification
+105 existing focused photo, dietary, meal error/validation, image, native
+origin and protected-session checks passed, with no skips. New request
+constraint regressions passed all six checks, with no skips, covering schema
+isolation, accepted selected foods,
+rejected extras and false ownership, unchanged modes and one provider call.
+Independent review confirmed unchanged source outside geminiRequest() and
+six identical baseline requests across two-extra mode and scan branches.
+Deterministic PWA generation produced no asset or redirect changes; cache
+version remains 91d7d57b2a2f857a48e77f35bc09d96d77f4c32efabfe1cbafdf110d05ae01fa.
+All preparation checks use synthetic data; no live Gemini call was automated.
+
+Live verification limit
+Google documents string enums, descriptions and array maxItems in its schema
+format. Exact provider enforcement of a zero array bound was not exercised
+against the live model. The unchanged validator remains the final guard.
+After production deployment, a user-initiated Generate attempt is needed to
+confirm the meal completes. The reason Safari displayed an unreadable error
+body and the native app rejected that failed response remains unconfirmed;
+this change does not alter transport or HTTP error handling.
+
+Files changed
+functions/api/bb173/[action].js
+tests/basketboss-meal-request-constraints.test.mjs
+docs/qa/2026-12-05-cook-only-have-request.txt
